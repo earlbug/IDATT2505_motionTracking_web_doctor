@@ -12,10 +12,12 @@ import {
   PerspectiveCamera,
   Scene,
   SphereGeometry,
+  Vector3,
   WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { NormalizedLandmark } from '@/models/FrameSource'
+import type { JointAngleIds } from '@/models/jointAngle'
 import { POSE_CONNECTIONS } from './skeletonConnections'
 
 const JOINT_COUNT = 33
@@ -23,6 +25,7 @@ const POSITION_SCALE = 3
 
 const props = defineProps<{
   landmarks: readonly NormalizedLandmark[]
+  angleJointIds: JointAngleIds | null
 }>()
 
 const host = ref<HTMLDivElement | null>(null)
@@ -32,9 +35,13 @@ let resizeObserver: ResizeObserver | null = null
 let jointMesh: InstancedMesh | null = null
 let boneLines: LineSegments | null = null
 let positionAttribute: BufferAttribute | null = null
+let angleMesh: InstancedMesh | null = null
+let angleLines: LineSegments | null = null
+let anglePositionAttribute: BufferAttribute | null = null
 let scene: Scene | null = null
 let camera: PerspectiveCamera | null = null
 const dummy = new Object3D()
+const angleVertices = [new Vector3(), new Vector3(), new Vector3()]
 
 function resize(): void {
   if (host.value === null || renderer === null || camera === null) {
@@ -69,7 +76,14 @@ function placeJoint(index: number): boolean {
 }
 
 function updateSkeleton(): void {
-  if (jointMesh === null || boneLines === null || positionAttribute === null) {
+  if (
+    jointMesh === null ||
+    boneLines === null ||
+    positionAttribute === null ||
+    angleMesh === null ||
+    angleLines === null ||
+    anglePositionAttribute === null
+  ) {
     return
   }
 
@@ -106,6 +120,38 @@ function updateSkeleton(): void {
     )
   }
   positionAttribute.needsUpdate = true
+
+  const angleIsVisible =
+    props.angleJointIds !== null &&
+    props.angleJointIds.every((id, index) => {
+      if (!placeJoint(id)) return false
+      angleVertices[index]!.copy(dummy.position)
+      return true
+    })
+  for (let index = 0; index < angleVertices.length; index += 1) {
+    dummy.position.copy(angleVertices[index]!)
+    dummy.scale.setScalar(angleIsVisible ? 1.5 : 0)
+    dummy.updateMatrix()
+    angleMesh.setMatrixAt(index, dummy.matrix)
+  }
+  angleMesh.instanceMatrix.needsUpdate = true
+  for (let index = 0; index < 2; index += 1) {
+    const start = angleVertices[index]!
+    const end = angleVertices[index + 1]!
+    anglePositionAttribute.setXYZ(
+      index * 2,
+      angleIsVisible ? start.x : 0,
+      angleIsVisible ? start.y : 0,
+      angleIsVisible ? start.z : 0,
+    )
+    anglePositionAttribute.setXYZ(
+      index * 2 + 1,
+      angleIsVisible ? end.x : 0,
+      angleIsVisible ? end.y : 0,
+      angleIsVisible ? end.z : 0,
+    )
+  }
+  anglePositionAttribute.needsUpdate = true
 }
 
 onMounted(() => {
@@ -128,6 +174,17 @@ onMounted(() => {
   jointMesh.frustumCulled = false
   scene.add(jointMesh)
 
+  angleMesh = new InstancedMesh(
+    new SphereGeometry(0.05, 12, 8),
+    new MeshBasicMaterial({ color: '#ffffff' }),
+    3,
+  )
+  angleMesh.setColorAt(0, new Color('#38bdf8'))
+  angleMesh.setColorAt(1, new Color('#fb923c'))
+  angleMesh.setColorAt(2, new Color('#38bdf8'))
+  angleMesh.frustumCulled = false
+  scene.add(angleMesh)
+
   const bonePositions = new Float32Array(POSE_CONNECTIONS.length * 2 * 3)
   positionAttribute = new BufferAttribute(bonePositions, 3)
   const boneGeometry = new BufferGeometry()
@@ -138,6 +195,13 @@ onMounted(() => {
   )
   boneLines.frustumCulled = false
   scene.add(boneLines)
+
+  anglePositionAttribute = new BufferAttribute(new Float32Array(2 * 2 * 3), 3)
+  const angleGeometry = new BufferGeometry()
+  angleGeometry.setAttribute('position', anglePositionAttribute)
+  angleLines = new LineSegments(angleGeometry, new LineBasicMaterial({ color: '#fb923c' }))
+  angleLines.frustumCulled = false
+  scene.add(angleLines)
 
   controls = new OrbitControls(camera, renderer.domElement)
   controls.target.set(0, 0, 0)
@@ -163,9 +227,17 @@ onBeforeUnmount(() => {
   if (jointMesh?.material instanceof MeshBasicMaterial) {
     jointMesh.material.dispose()
   }
+  angleMesh?.geometry.dispose()
+  if (angleMesh?.material instanceof MeshBasicMaterial) {
+    angleMesh.material.dispose()
+  }
   boneLines?.geometry.dispose()
   if (boneLines?.material instanceof LineBasicMaterial) {
     boneLines.material.dispose()
+  }
+  angleLines?.geometry.dispose()
+  if (angleLines?.material instanceof LineBasicMaterial) {
+    angleLines.material.dispose()
   }
   renderer?.dispose()
   renderer?.domElement.remove()

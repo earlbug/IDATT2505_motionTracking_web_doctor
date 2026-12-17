@@ -1,11 +1,20 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import SkeletonCanvas from '@/components/SkeletonCanvas.vue'
 import type { NormalizedLandmark, Unsubscribe } from '@/models/FrameSource'
+import { getJointAngle, type JointAngleIds } from '@/models/jointAngle'
 import { LiveSource } from '@/models/LiveSource'
 import { useSessionStore } from '@/stores/session'
 
 const landmarks = ref<readonly NormalizedLandmark[]>([])
+const angleIds = ref<[number | string, number | string, number | string]>([11, 13, 15])
+const selectedAngleIds = computed<JointAngleIds | null>(() => {
+  const [first, joint, last] = angleIds.value
+  return isJointId(first) && isJointId(joint) && isJointId(last) ? [first, joint, last] : null
+})
+const angle = computed(() =>
+  selectedAngleIds.value === null ? null : getJointAngle(landmarks.value, selectedAngleIds.value),
+)
 const connectionStatus = ref('Connecting to the live pose stream…')
 const connectionError = ref('')
 const patientLink = ref<string | null>(null)
@@ -17,6 +26,10 @@ const sessionStore = useSessionStore()
 let unsubscribeFrame: Unsubscribe | undefined
 let unsubscribeError: Unsubscribe | undefined
 let isUnmounted = false
+
+function isJointId(value: number | string): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 33
+}
 
 async function copyPatientLink() {
   if (!patientLink.value) return
@@ -82,6 +95,24 @@ onBeforeUnmount(() => {
         Hide panel
       </button>
       <div id="connection-panel">
+        <h2>Joint angle</h2>
+        <p>Enter three landmark IDs (0–32). The middle ID is the joint.</p>
+        <div class="joint-inputs">
+          <label v-for="(label, index) in ['Point 1', 'Joint', 'Point 2']" :key="label">
+            {{ label }}
+            <input
+              v-model.number="angleIds[index]"
+              type="number"
+              min="0"
+              max="32"
+              step="1"
+              :aria-label="`${label} landmark ID`"
+            />
+          </label>
+        </div>
+        <p class="angle-result" role="status">
+          {{ angle === null ? 'Angle unavailable' : `${angle.toFixed(1)}°` }}
+        </p>
         <h2>Doctor connection</h2>
         <p role="status">{{ connectionStatus }}</p>
         <p v-if="connectionError" class="error" role="alert">{{ connectionError }}</p>
@@ -106,7 +137,7 @@ onBeforeUnmount(() => {
     </button>
     <main class="motion-view">
       <h1>Live skeleton</h1>
-      <SkeletonCanvas :landmarks="landmarks" />
+      <SkeletonCanvas :landmarks="landmarks" :angle-joint-ids="selectedAngleIds" />
       <p class="hint">Drag to rotate. Scroll to zoom.</p>
     </main>
   </div>
@@ -134,6 +165,26 @@ onBeforeUnmount(() => {
 
 .link-field {
   width: 100%;
+}
+
+.joint-inputs {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.joint-inputs label {
+  min-width: 0;
+  flex: 1;
+}
+
+.joint-inputs input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.angle-result {
+  font-size: 1.5rem;
+  font-weight: 700;
 }
 
 .hint {
